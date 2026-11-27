@@ -11,9 +11,12 @@ The app has to be served over **https** once; after that it runs offline.
 | **Android (Chrome)** | Open the app link → tap **Install** (top bar) or ⋮ → **Install app** / **Add to Home screen**. |
 | **iPhone (Safari)** | Open the app link → **Share** → **Add to Home Screen**. |
 
-Hosting (free): GitHub Pages from a public repo holding only this folder — code, no scripts.
-`https://<github-user>.github.io/prompter/`. To publish an update, bump `VERSION` in `sw.js`
-(and `APP_VERSION` in `app.js`), push, and the app shows **Update** next time it opens.
+**Live: https://krishk14work.github.io/prompter/** (scan `install-qr.png`). Hosted free on GitHub Pages
+from the public repo `krishk14work/prompter` — app code only; scripts and recordings never leave the phone.
+
+**Publishing an update:** bump `VERSION` in `sw.js` and `APP_VERSION` in `app.js` (same number), then
+`bash Teleprompter/tools/deploy.sh "what changed"`. It refuses to publish changed files under an unchanged
+version (phones would never see them). The app shows **Update** the next time it opens.
 
 ## Load the scripts
 - **Import → Word or text file → pick the posting-order .docx** → "78 scripts": one script per
@@ -55,4 +58,4 @@ split-screen with the camera app.
 ## Files
 `index.html` `app.css` `app.js` (everything) · `docx.js` (Word reader, no library) · `sw.js` (offline +
 share target) · `manifest.webmanifest` · `icons/` (from `tools/make_icons.py`; header logo copied from
-`Engine/assets/brand`, never redrawn) · `tools/serve.py` (local preview, http://localhost:5178).
+`Engine/assets/brand`, never redrawn) · `tools/serve.py` (local preview, http://localhost:5178) · `tools/deploy.sh` (publish).

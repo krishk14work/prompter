@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Prompter</title>
+<meta name="description" content="A private, offline teleprompter for reading scripts on your phone.">
+<meta name="theme-color" content="#0b0d12">
+<meta name="color-scheme" content="dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Prompter">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- ============ LIBRARY ============ -->
+<section id="v-library" class="view active" aria-label="Scripts">
+  <header class="bar lib-bar">
+    <div class="brand">
+      <img src="icons/logo.png" alt="TheHowBr" class="logo">
+      <span class="brand-sub">Prompter</span>
+    </div>
+    <div class="bar-actions">
+      <button class="btn small primary" id="btn-install" hidden data-icon="download">Install</button>
+      <button class="ibtn badge-host" id="btn-takes" data-icon="film" aria-label="Recordings"><span class="badge" id="takes-count" hidden></span></button>
+      <button class="ibtn" id="btn-lib-settings" data-icon="gear" aria-label="Settings"></button>
+    </div>
+  </header>
+
+  <div class="lib-tools">
+    <label class="search">
+      <span data-icon="search"></span>
+      <input id="search" type="search" placeholder="Search scripts" autocomplete="off" enterkeyhint="search">
+    </label>
+    <select id="sort" aria-label="Sort">
+      <option value="recent">Recent</option>
+      <option value="name">Name</option>
+      <option value="length">Length</option>
+    </select>
+  </div>
+
+  <div id="ios-hint" class="hint" hidden>
+    To install on iPhone: tap <b>Share</b> <span data-icon="share" class="inline-ic"></span> then <b>Add to Home Screen</b>.
+    <button class="link" id="ios-hint-x">Got it</button>
+  </div>
+
+  <ul id="script-list" class="list"></ul>
+
+  <div id="empty" class="empty" hidden>
+    <div class="empty-art" aria-hidden="true">
+      <span></span><span class="hl"></span><span></span><span></span>
+    </div>
+    <h2>No scripts yet</h2>
+    <p>Tap <b>New script</b> to type or paste one, or <b>Import</b> your Word file — each heading becomes its own script.</p>
+    <button class="btn" id="empty-sample" data-icon="play">Try the sample script</button>
+  </div>
+
+  <div class="fab-row">
+    <button class="btn fab-2" id="btn-import" data-icon="upload">Import</button>
+    <button class="btn primary fab" id="btn-new" data-icon="plus">New script</button>
+  </div>
+</section>
+
+<!-- ============ EDITOR ============ -->
+<section id="v-editor" class="view" aria-label="Edit script">
+  <header class="bar">
+    <button class="ibtn" id="ed-back" data-icon="back" aria-label="Back"></button>
+    <input id="ed-title" class="title-input" placeholder="Title" autocomplete="off" enterkeyhint="next">
+    <button class="ibtn" id="ed-more" data-icon="more" aria-label="More"></button>
+  </header>
+  <textarea id="ed-text" spellcheck="true" placeholder="Type or paste your script here.
+
+# A line starting with # is a section heading
+[PAUSE] in square brackets is a cue — the prompter can stop there
+*Stars* make a word stand out"></textarea>
+  <footer class="ed-foot">
+    <div class="ed-stats" id="ed-stats">0 words</div>
+    <div class="row gap-s">
+      <button class="btn small" id="ed-from-cursor" data-icon="cursor">From cursor</button>
+      <button class="btn primary" id="ed-play" data-icon="play">Prompt</button>
+    </div>
+  </footer>
+</section>
+
+<!-- ============ PROMPTER ============ -->
+<section id="v-prompter" class="view" aria-label="Prompter">
+  <video id="cam" playsinline muted autoplay></video>
+  <div id="win">
+    <div id="clip">
+      <div id="text" class="ptext"></div>
+    </div>
+    <div id="guide" aria-hidden="true"><i class="ga l"></i><i class="ga r"></i></div>
+  </div>
+
+  <div id="stage" aria-hidden="true"></div>
+
+  <div id="countdown" hidden><span></span></div>
+  <div id="end-card" hidden>
+    <div>End of script</div>
+    <button class="btn" id="end-restart" data-icon="restart">From the top</button>
+  </div>
+
+  <div id="pbar"><i></i></div>
+  <div id="rec-dot" hidden><i></i><span>0:00</span></div>
+
+  <div id="speedpill" hidden>
+    <button class="ibtn" data-act="slower" data-icon="minus" aria-label="Slower"></button>
+    <span id="pill-wpm">140</span>
+    <button class="ibtn" data-act="faster" data-icon="plus" aria-label="Faster"></button>
+  </div>
+
+  <div id="hud">
+    <div class="hud-top">
+      <button class="ibtn" data-act="close" data-icon="close" aria-label="Close"></button>
+      <div class="hud-title"><span id="hud-title"></span><span id="hud-sub"></span></div>
+      <div id="vu" hidden><i></i></div>
+      <button class="ibtn" data-act="mirror" data-icon="mirror" aria-label="Mirror"></button>
+      <button class="ibtn" data-act="camera" data-icon="camera" aria-label="Camera"></button>
+      <button class="ibtn" data-act="settings" data-icon="gear" aria-label="Settings"></button>
+    </div>
+    <div class="hud-bottom">
+      <div class="scrub">
+        <span id="t-elapsed">0:00</span>
+        <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position">
+        <span id="t-left">0:00</span>
+      </div>
+      <div class="hud-main">
+        <div class="grp">
+          <button class="ibtn" data-act="smaller" data-icon="textsm" aria-label="Smaller text"></button>
+          <button class="ibtn" data-act="bigger" data-icon="textlg" aria-label="Bigger text"></button>
+        </div>
+        <div class="grp mid">
+          <button class="ibtn" data-act="prev" data-icon="prev" aria-label="Previous line"></button>
+          <button class="ibtn play" data-act="play" data-icon="play" aria-label="Play"></button>
+          <button class="ibtn" data-act="next" data-icon="next" aria-label="Next line"></button>
+        </div>
+        <div class="grp">
+          <button class="ibtn" data-act="voice" data-icon="mic" aria-label="Voice control"></button>
+          <button class="ibtn rec" data-act="record" data-icon="rec" aria-label="Record"></button>
+        </div>
+      </div>
+      <div class="speed">
+        <button class="ibtn" data-act="slower" data-icon="minus" aria-label="Slower"></button>
+        <input type="range" id="speed" min="30" max="400" step="5" aria-label="Speed">
+        <span class="speed-val"><b id="wpm">140</b> wpm</span>
+        <button class="ibtn" data-act="faster" data-icon="plus" aria-label="Faster"></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ RECORDINGS ============ -->
+<section id="v-takes" class="view" aria-label="Recordings">
+  <header class="bar">
+    <button class="ibtn" id="tk-back" data-icon="back" aria-label="Back"></button>
+    <h1 class="bar-title">Recordings</h1>
+    <span class="bar-note" id="tk-storage"></span>
+  </header>
+  <p class="tk-note">Takes are kept inside the app until you save them. <b>Save</b> puts the file in your phone's Downloads; <b>Share</b> sends it to Gallery, Drive, WhatsApp…</p>
+  <ul id="take-list" class="list"></ul>
+  <div id="tk-empty" class="empty" hidden>
+    <h2>No recordings yet</h2>
+    <p>Open a script, tap the camera icon to see yourself, then the red button to record while you read.</p>
+  </div>
+</section>
+
+<!-- ============ OVERLAYS ============ -->
+<div id="scrim" hidden></div>
+<div id="sheet" class="sheet" hidden role="dialog" aria-modal="true">
+  <div class="sheet-grip"></div>
+  <div class="sheet-head"><h2 id="sheet-title"></h2><button class="ibtn" id="sheet-x" data-icon="close" aria-label="Close"></button></div>
+  <div class="sheet-body" id="sheet-body"></div>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<div id="flash" hidden></div>
+<input type="file" id="file-in" hidden multiple accept=".txt,.md,.docx,.json,text/plain,text/markdown,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+
+<script src="docx.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

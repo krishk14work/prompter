@@ -1,5 +1,5 @@
 /* Prompter service worker: makes the app work fully offline and receives "Share to Prompter" from Android. */
-const VERSION = 'prompter-1.0.0';
+const VERSION = 'prompter-1.1.0';
 const SHELL = [
   './', 'index.html', 'app.css', 'app.js', 'docx.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',

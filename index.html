@@ -71,6 +71,7 @@
   <header class="bar">
     <button class="ibtn" id="ed-back" data-icon="back" aria-label="Back"></button>
     <input id="ed-title" class="title-input" placeholder="Title" autocomplete="off" enterkeyhint="next">
+    <button class="btn small" id="ed-paste" data-icon="paste">Paste</button>
     <button class="ibtn" id="ed-more" data-icon="more" aria-label="More"></button>
   </header>
   <textarea id="ed-text" spellcheck="true" placeholder="Type or paste your script here.
@@ -126,7 +127,7 @@
     <div class="hud-bottom">
       <div class="scrub">
         <span id="t-elapsed">0:00</span>
-        <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Position">
+        <input type="range" id="scrub" min="0" max="10000" value="0" aria-label="Position">
         <span id="t-left">0:00</span>
       </div>
       <div class="hud-main">

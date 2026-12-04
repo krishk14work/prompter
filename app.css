@@ -102,6 +102,8 @@ select{background:var(--surface);border:1px solid var(--line);border-radius:999p
 .ptext.caps{text-transform:uppercase}
 .ptext.al-center{text-align:center}.ptext.al-justify{text-align:justify}
 .ptext p{margin:0 0 var(--p-pgap)}
+.ptext .chunk{position:absolute;top:0;left:calc(var(--p-margin) + var(--safe-l));right:calc(var(--p-margin) + var(--safe-r));display:flow-root;contain:layout style}
+.ptext p.cont{margin-bottom:0}
 .ptext p.gap{height:calc(var(--p-lineh) * .5);margin:0}
 .ptext h3{margin:calc(var(--p-pgap) + .2em) 0 var(--p-pgap);font-size:.62em;line-height:1.3;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--p-accent);display:flex;align-items:center;gap:.5em}
 .ptext h3::before{content:"";width:1.4em;height:.16em;border-radius:1em;background:currentColor;flex:none}

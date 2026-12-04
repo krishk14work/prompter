@@ -22,7 +22,11 @@ version (phones would never see them). The app shows **Update** the next time it
 - **Import → Word or text file → pick the posting-order .docx** → "78 scripts": one script per
   Heading 1 (the first is the index page). Re-importing a newer docx **updates** scripts with the same title.
 - Or **Share** text / a .docx from Docs, Drive, Files or WhatsApp → **Prompter** (Android, installed app).
-- Or **New script** and paste.
+- Or **New script** → **Paste** (top bar). If the phone blocks it or the clipboard is empty, the app says why;
+  pressing and holding in the text box → **Paste** always works.
+- **Long scripts:** tested at 100,000 words (opens in about a third of a second on a laptop and scrolls smoothly; only
+  the part on screen is drawn). The phone's clipboard often cannot hold tens of thousands of words, so bring
+  those in with **Import** (Word or .txt) - from the library, or from the editor's Paste help to fill the open script.
 
 Script markup: `# Heading` · `[PAUSE]` (prompter stops, waits for a tap) · `[SMILE]` (note to self) · `*word*` (highlight).
 

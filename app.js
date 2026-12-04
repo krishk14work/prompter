@@ -1,7 +1,7 @@
 /* Prompter — TheHowBr's private teleprompter.
    Offline PWA. Scripts, settings and recordings never leave the phone. */
 'use strict';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 
 /* ================================================================ utilities */
 const $ = (s, r = document) => r.querySelector(s);
@@ -19,7 +19,7 @@ function fmtTime(sec) {
 const fmtSize = b => b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 const stamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
 const safeName = s => (s || 'Untitled').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
-const firstLine = t => ((t || '').split('\n').map(l => l.replace(/^#+\s*/, '').trim()).find(Boolean) || '').slice(0, 70);
+const firstLine = t => ((t || '').slice(0, 4000).split('\n').map(l => l.replace(/^#+\s*/, '').trim()).find(Boolean) || '').slice(0, 70);
 const cleanText = t => (t || '').replace(/\r\n?/g, '\n').replace(/ /g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 const normTitle = t => (t || '').toLowerCase().replace(/\s+/g, ' ').trim();
 const isTouch = matchMedia('(pointer: coarse)').matches;
@@ -219,9 +219,50 @@ async function confirmBox(title, text, okLabel = 'OK', danger = false) {
 let scripts = [];
 let takes = [];
 
+/* One reading of the script markup, shared by the word counter and the prompter, so word N is the same
+   word in the library, in the editor ("From cursor") and on the prompter. */
+const HEAD_RE = /^#{1,6}\s*(.*)$/, CUE_RE = /\[([^\]\n]{1,60})\]/g;
+const STOP_CUE = /^(pause|stop|wait|hold|beat|breath|break|ruk)/i;
+function headingOf(line) {
+  const m = HEAD_RE.exec(line), h = m && m[1].replace(/\*/g, '').trim();
+  return h && h.replace(/#/g, '').trim() ? h : null;
+}
+function emParts(line) {
+  const l = line.replace(/\*{2,}/g, '*'), parts = l.split('*');
+  return parts.length >= 3 && parts.length % 2 === 1 ? parts : [l];
+}
+/* one line -> word and cue tokens; sp = a space came before it, so "*word*," stays glued as typed */
+function lineTokens(line) {
+  const segs = emParts(line), out = [];
+  let sp = false;
+  const words = (s, em) => {
+    for (const t of s.split(/(\s+)/)) {
+      if (!t) continue;
+      if (/^\s/.test(t)) sp = true; else { out.push({ w: t, em, sp }); sp = false; }
+    }
+  };
+  segs.forEach((seg, i) => {
+    const em = segs.length > 1 && i % 2 === 1;
+    let last = 0, m;
+    CUE_RE.lastIndex = 0;
+    while ((m = CUE_RE.exec(seg))) {
+      words(seg.slice(last, m.index), em);
+      const c = m[1].trim();
+      out.push({ cue: c, stop: STOP_CUE.test(c), sp }); sp = false;
+      last = CUE_RE.lastIndex;
+    }
+    words(seg.slice(last), em);
+  });
+  return out;
+}
 function wordsIn(text) {
-  return (text || '').split('\n').filter(l => !/^\s*#/.test(l)).join(' ')
-    .replace(/\[[^\]\n]{1,60}\]/g, ' ').replace(/\*/g, '').split(/\s+/).filter(Boolean).length;
+  let n = 0;
+  for (const raw of (text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line || headingOf(line) != null) continue;
+    for (const seg of emParts(line)) { const m = seg.replace(CUE_RE, ' ').match(/\S+/g); if (m) n += m.length; }
+  }
+  return n;
 }
 function newScript(title = '', text = '') {
   const now = Date.now();
@@ -264,7 +305,7 @@ async function addScripts(list, replaceSame = true) {
 
 /* ------------------------------------------------------------------ library view */
 function previewOf(text) {
-  return ((text || '').split('\n').find(l => l.trim() && !/^\s*#/.test(l)) || '').replace(/\[[^\]]*\]|\*/g, '').trim().slice(0, 120);
+  return ((text || '').slice(0, 20000).split('\n').find(l => l.trim() && !/^\s*#/.test(l)) || '').replace(/\[[^\]]*\]|\*/g, '').trim().slice(0, 120);
 }
 function hueOf(id) { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0; return HUES[h % HUES.length]; }
 function renderLibrary() {
@@ -283,7 +324,7 @@ function renderLibrary() {
       <button class="item-main" data-a="open">
         <div class="item-title">${esc(s.title || 'Untitled')}</div>
         <div class="item-prev">${esc(previewOf(s.text)) || '<i>Empty</i>'}</div>
-        <div class="item-meta"><span><b>${s.words || 0}</b> words</span><span>~${fmtTime((s.words || 0) / S.wpm * 60)} at ${S.wpm} wpm</span>${pct && pct < 98 ? `<span>stopped at ${pct}%</span>` : ''}</div>
+        <div class="item-meta"><span><b>${(s.words || 0).toLocaleString()}</b> words</span><span>~${fmtTime((s.words || 0) / S.wpm * 60)} at ${S.wpm} wpm</span>${pct && pct < 98 ? `<span>stopped at ${pct}%</span>` : ''}</div>
       </button>
       <div class="item-side">
         <button class="ibtn play-mini" data-a="play" data-icon="play" aria-label="Prompt"></button>
@@ -334,6 +375,7 @@ function openEditor(s, focus = false) {
   edTitle.value = s.title || '';
   edText.value = s.text || '';
   edText.style.setProperty('--ed-fs', S.editorFont + 'px');
+  edBig();
   edStats();
   openView('editor', () => {
     flushEditor();
@@ -353,9 +395,12 @@ function flushEditor() {
   saveScript(s).catch(e => toast('Could not save: ' + e.message, { bad: true }));
 }
 const edSave = debounce(flushEditor, 600);
+const edStatsLater = debounce(() => edStats(), 400);
+/* a book-length text: no spell-check (it re-reads the whole box) and the word count waits for a pause */
+function edBig() { const big = edText.value.length > 60000; if (edText.spellcheck === big) edText.spellcheck = !big; return big; }
 function edStats() {
   const w = wordsIn(edText.value);
-  $('#ed-stats').innerHTML = `<b>${w}</b> words<br>~${fmtTime(w / S.wpm * 60)} at ${S.wpm} wpm`;
+  $('#ed-stats').innerHTML = `<b>${w.toLocaleString()}</b> words<br>~${fmtTime(w / S.wpm * 60)} at ${S.wpm} wpm`;
 }
 function wordIndexAtCursor() { return wordsIn(edText.value.slice(0, edText.selectionStart || 0)); }
 function editorMenu() {
@@ -385,51 +430,60 @@ function editorMenu() {
 const pv = $('#v-prompter'), textEl = $('#text'), clipEl = $('#clip'), winEl = $('#win'), guideEl = $('#guide'), stage = $('#stage');
 const scrub = $('#scrub'), speedIn = $('#speed');
 const P = {
-  s: null, open: false, words: [], norms: [], tops: new Float64Array(0), paraTops: [], cueTops: [],
-  pos: 0, endPos: 1, lineH: 1, pxw: 10, guideY: 0, clipH: 0,
+  s: null, open: false, n: 0, norms: [], chunks: [], mounted: new Set(), base: 0, gen: 0, bg: 0,
+  pos: 0, endPos: 1, lineH: 1, pxw: 10, pxwT: 10, guideY: 0, clipH: 0,
   playing: false, counting: false, ended: false, ramp: 0, gate: 1, inertia: 0, drag: null, tween: null,
   raf: 0, lastT: 0, lastUi: 0, elapsed: 0, hudT: 0, cdToken: 0, followTarget: null, dirty: true,
   pinchF: 0, pinchRaf: 0, rep: 0, scrubbing: false,
 };
 const LAYOUT_KEYS = new Set(['fontSize', 'lineHeight', 'paraGap', 'margin', 'letterSpacing', 'fontFamily', 'fontWeight', 'align', 'uppercase', 'windowHeight', 'windowPos']);
 
+/* LONG SCRIPTS (100,000 words and more). The text is cut into chunks of about 150 words and only the
+   chunks around the reading line are in the page, so a book-length script opens, scrolls and resizes like
+   a short one. Every chunk is measured once per layout - the ones on screen at once, the rest in idle
+   time - and until then its height is an estimate. When a measurement replaces an estimate, stable()
+   keeps everything on screen exactly where it was. Positions (P.pos, tops) are pixels from the top of
+   the script; the page itself only ever holds small numbers (P.base), so nothing loses precision. */
+const CHUNK_WORDS = 150, PIECE_MIN = 200, PIECE_MAX = 400;
+const SENT_END = /[.!?।॥…]["'”’)\]]*$/;
+
 function norm(w) {
   return w.normalize('NFC').toLowerCase().replace(/़/g, '').replace(/ँ/g, 'ं').replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 }
+const newChunk = (i, w0) => ({ i, html: '', w0, nw: 0, nb: 0, est: 0, h: 0, top: 0, m: -1, el: null, elY: null, wEls: null, wt: new Float32Array(0), bt: [], ct: [], last: 0 });
 function buildText(src) {
-  const norms = [], out = [];
-  const cueRe = /\[([^\]\n]{1,60})\]/g;
-  const wordsHtml = (seg, em) => seg.split(/(\s+)/).map(tok => {
-    if (!tok) return '';
-    if (/^\s+$/.test(tok)) return ' ';
-    norms.push(norm(tok));
-    return `<span class="w${em ? ' em' : ''}">${esc(tok)}</span>`;
-  }).join('');
-  const segHtml = (seg, em) => {
-    let h = '', last = 0, m;
-    cueRe.lastIndex = 0;
-    while ((m = cueRe.exec(seg))) {
-      h += wordsHtml(seg.slice(last, m.index), em);
-      const c = m[1].trim();
-      const stop = /^(pause|stop|wait|hold|beat|breath|break|ruk)/i.test(c);
-      h += `<span class="cue${stop ? ' stop' : ''}">${esc(c.toUpperCase())}</span>`;
-      last = cueRe.lastIndex;
-    }
-    return h + wordsHtml(seg.slice(last), em);
-  };
+  const norms = [], blocks = [];
+  const html = toks => toks.map(t => (t.sp ? ' ' : '') + (t.cue != null
+    ? `<span class="cue${t.stop ? ' stop' : ''}">${esc(t.cue.toUpperCase())}</span>`
+    : `<span class="w${t.em ? ' em' : ''}">${esc(t.w)}</span>`)).join('');
   let blank = 0;
   for (const raw of (src || '').replace(/\r\n?/g, '\n').split('\n')) {
     const line = raw.trim();
-    if (!line) { if (++blank === 1 && out.length) out.push('<p class="gap"></p>'); continue; }
+    if (!line) { if (++blank === 1 && blocks.length) blocks.push({ html: '<p class="gap"></p>', nw: 0 }); continue; }
     blank = 0;
-    const hm = /^#{1,6}\s*(.*)$/.exec(line);
-    if (hm && hm[1].replace(/[#*]/g, '').trim()) { out.push(`<h3 data-para>${esc(hm[1].replace(/\*/g, '').trim())}</h3>`); continue; }
-    const l = line.replace(/\*{2,}/g, '*');
-    const parts = l.split('*');
-    const h = parts.length >= 3 && parts.length % 2 === 1 ? parts.map((p, i) => segHtml(p, i % 2 === 1)).join('') : segHtml(l, false);
-    out.push(`<p data-para>${h}</p>`);
+    const head = headingOf(line);
+    if (head != null) { blocks.push({ html: `<h3 data-para>${esc(head)}</h3>`, nw: 0, head: true }); continue; }
+    // a paragraph over PIECE_MAX words (pasted text with no line breaks) is broken after a sentence
+    const toks = lineTokens(line);
+    let piece = [], nw = 0;
+    const flush = more => { if (piece.length) blocks.push({ html: `<p data-para${more ? ' class="cont"' : ''}>${html(piece)}</p>`, nw }); piece = []; nw = 0; };
+    toks.forEach((t, i) => {
+      piece.push(t);
+      if (t.w == null) return;
+      norms.push(norm(t.w)); nw++;
+      if (i < toks.length - 1 && (nw >= PIECE_MAX || (nw >= PIECE_MIN && SENT_END.test(t.w)))) flush(true);
+    });
+    flush(false);
   }
-  return { html: out.join(''), norms };
+  const chunks = [];
+  let c = null, w = 0;
+  for (const b of blocks) {
+    // never start a chunk on a heading: its top margin must merge with the block above, as on one page
+    if (!c || (c.nw >= CHUNK_WORDS && !b.head)) chunks.push(c = newChunk(chunks.length, w));
+    c.html += b.html; c.nw += b.nw; c.nb++; w += b.nw;
+  }
+  if (!chunks.length) chunks.push(newChunk(0, 0));
+  return { chunks, norms };
 }
 
 function applyStyle() {
@@ -453,82 +507,234 @@ function applyStyle() {
   $('[data-act=voice]').classList.toggle('on', S.voiceMode !== 'off');
   applyCamClass();
 }
-function measure() {
-  if (!P.open) return;
+/* screen metrics for the current style; starts a new layout generation (every chunk is measured again) */
+function screenMetrics() {
   P.clipH = clipEl.clientHeight || innerHeight;
   P.lineH = S.fontSize * S.lineHeight;
   pv.style.setProperty('--p-lineh', P.lineH + 'px');
   P.guideY = Math.round(P.clipH * S.guidePos / 100);
   guideEl.style.top = P.guideY + 'px';
-  const n = P.words.length;
-  P.tops = new Float64Array(n);
-  const lead = n ? (P.lineH - P.words[0].offsetHeight) / 2 : 0;
-  for (let i = 0; i < n; i++) P.tops[i] = P.words[i].offsetTop - lead;
-  P.paraTops = $$('[data-para]', textEl).map(e => e.offsetTop);
-  P.cueTops = $$('.cue.stop', textEl).map(e => e.offsetTop - lead);
-  const lastTop = Math.max(n ? P.tops[n - 1] : 0, P.paraTops.length ? P.paraTops[P.paraTops.length - 1] : 0);
-  P.endPos = Math.max(1, lastTop + P.lineH * 0.6);
-  P.pxw = n ? Math.max(1, (lastTop - P.tops[0] + P.lineH) / n) : 10;
   updateMask();
+}
+function metrics() {
+  screenMetrics();
+  P.gen++;
+  // first guess until a chunk is measured: an average word is about 3.4 em wide with its space
+  const width = Math.max(60, (textEl.clientWidth || innerWidth) * (1 - S.margin / 50));
+  P.pxwT = Math.max(1, P.lineH * S.fontSize * (3.4 + S.letterSpacing * 6) / width);
+  estimate();
   P.dirty = true;
 }
+const H = c => c.m === P.gen ? c.h : c.est;
+/* heights -> tops, the scroll speed (px per word) and the end; unmeasured chunks get the measured average */
+function estimate() {
+  const C = P.chunks; if (!C.length) return;
+  let h = 0, w = 0;
+  for (const c of C) if (c.m === P.gen && c.nw) { h += c.h; w += c.nw; }
+  if (w) P.pxwT = h / w;
+  let t = 0;
+  for (const c of C) {
+    if (c.m !== P.gen) c.est = c.nw ? c.nw * P.pxwT : c.nb * P.lineH;
+    c.top = t; t += H(c);
+  }
+  const z = C[C.length - 1];
+  P.endPos = Math.max(1, z.m === P.gen ? z.top + z.last + P.lineH * 0.6 : z.top + Math.max(0, z.est - P.lineH * 0.4));
+}
+/* run fn (which changes chunk heights) and keep every position that is on screen where it was */
+function stable(fn) {
+  const C = P.chunks;
+  const rel = v => { if (v == null) return null; const k = chunkAt(v); return [k, v - C[k].top]; };
+  const at = r => r && C[r[0]].top + r[1];
+  const p = rel(P.pos), tw = P.tween && [rel(P.tween.from), rel(P.tween.to)], ft = rel(P.followTarget), dr = P.drag && rel(P.drag.pos0);
+  fn(); estimate();
+  P.pos = at(p);
+  if (tw) { P.tween.from = at(tw[0]); P.tween.to = at(tw[1]); }
+  if (ft) P.followTarget = at(ft);
+  if (dr) P.drag.pos0 = at(dr);
+  P.dirty = true;
+}
+function mount(c) {
+  const el = document.createElement('div');
+  el.className = 'chunk'; el.innerHTML = c.html;
+  c.el = el; c.elY = null; c.wEls = null;
+  textEl.append(el); P.mounted.add(c);
+}
+function unmount(c) {
+  if (!c.el) return;
+  if (Follow.hit && c.el.contains(Follow.hit)) Follow.hit = null;
+  c.el.remove(); c.el = null; c.wEls = null; P.mounted.delete(c);
+}
+function measureChunk(k) {
+  const c = P.chunks[k];
+  if (!c || c.m === P.gen) return;
+  if (!c.el) mount(c);
+  stable(() => {
+    const el = c.el, ws = el.getElementsByClassName('w'), n = ws.length;
+    c.h = el.getBoundingClientRect().height;
+    const lead = n ? (P.lineH - ws[0].offsetHeight) / 2 : 0;
+    c.wt = new Float32Array(n);
+    for (let i = 0; i < n; i++) c.wt[i] = ws[i].offsetTop - lead;
+    c.bt = [...el.querySelectorAll('[data-para]')].map(e => e.offsetTop);
+    c.ct = [...el.querySelectorAll('.cue.stop')].map(e => e.offsetTop - lead);
+    c.last = Math.max(n ? c.wt[n - 1] : 0, c.bt.length ? c.bt[c.bt.length - 1] : 0);
+    c.m = P.gen;
+  });
+}
+function chunkAt(v) {
+  const C = P.chunks; let lo = 0, hi = C.length - 1, ans = 0;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (C[m].top <= v) { ans = m; lo = m + 1; } else hi = m - 1; }
+  return ans;
+}
+function chunkOfWord(i) {
+  const C = P.chunks; let lo = 0, hi = C.length - 1, ans = 0;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (C[m].w0 <= i) { ans = m; lo = m + 1; } else hi = m - 1; }
+  return ans;
+}
+/* reading-line position of word i (measures its chunk if needed) */
+function topOfWord(i) {
+  if (!P.n) return 0;
+  i = clamp(i, 0, P.n - 1);
+  const k = chunkOfWord(i); measureChunk(k);
+  const c = P.chunks[k];
+  return c.top + (c.wt[i - c.w0] ?? 0);
+}
+/* index of the word on the line at pos */
+function wordAt(pos) {
+  if (!P.n) return 0;
+  const C = P.chunks; let k = chunkAt(pos);
+  while (k > 0 && !C[k].nw) k--;
+  const c = C[k]; if (!c.nw) return 0;
+  const rel = pos - c.top;
+  if (c.m !== P.gen) return clamp(c.w0 + Math.floor(rel / Math.max(1, H(c)) * c.nw), c.w0, c.w0 + c.nw - 1);
+  const t = c.wt; let lo = 0, hi = t.length - 1, ans = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (t[m] <= rel + 1) { ans = m; lo = m + 1; } else hi = m - 1; }
+  return ans < 0 ? Math.max(0, c.w0 - 1) : c.w0 + ans;
+}
+function wordEl(i) {
+  const c = P.chunks[chunkOfWord(i)];
+  if (!c || !c.el) return null;
+  c.wEls ||= [...c.el.getElementsByClassName('w')];
+  return c.wEls[i - c.w0] || null;
+}
+/* the first stop cue crossed when moving from a to b, or null */
+function cueBetween(a, b) {
+  const C = P.chunks;
+  for (let k = chunkAt(a); k < C.length && C[k].top <= b; k++) {
+    const c = C[k]; if (c.m !== P.gen) continue;
+    for (const y of c.ct) { const t = c.top + y; if (a < t && b >= t) return t; }
+  }
+  return null;
+}
+/* the chunks around the reading line go into the page (measured first); far ones come out */
+function syncWindow() {
+  const C = P.chunks; if (!C.length) return;
+  let a = 0, b = 0;
+  for (let guard = 0; guard < 80; guard++) {
+    const v = P.pos - P.guideY;
+    a = chunkAt(v - P.clipH * 0.6); b = chunkAt(v + P.clipH * 1.6);
+    const k0 = chunkAt(P.pos);
+    let k = C[k0].m !== P.gen ? k0 : -1;
+    for (let j = k0 + 1; j <= b && k < 0; j++) if (C[j].m !== P.gen) k = j;
+    for (let j = k0 - 1; j >= a && k < 0; j--) if (C[j].m !== P.gen) k = j;
+    if (k < 0) break;
+    measureChunk(k);
+  }
+  for (let k = a; k <= b; k++) if (!C[k].el) mount(C[k]);
+  for (const c of [...P.mounted]) if (c.i < a - 1 || c.i > b + 1) unmount(c);
+}
+function place() {
+  if (Math.abs(P.pos - P.base) > 100000) P.base = Math.round(P.pos);
+  for (const c of P.mounted) {
+    const y = c.top - P.base;
+    if (c.elY !== y) { c.el.style.top = y.toFixed(2) + 'px'; c.elY = y; }
+  }
+  textEl.style.transform = `translate3d(0,${(P.guideY - P.pos + P.base).toFixed(2)}px,0)`;
+}
+function apply() { syncWindow(); place(); P.dirty = false; }
+
+/* measure the rest of the script in idle time: ahead of the reading line first, then behind it */
+function nextUnmeasured() {
+  const C = P.chunks, k0 = chunkAt(P.pos);
+  for (let k = k0; k < C.length; k++) if (C[k].m !== P.gen) return k;
+  for (let k = k0 - 1; k >= 0; k--) if (C[k].m !== P.gen) return k;
+  return -1;
+}
+function bgSchedule() {
+  if (P.bg || !P.open) return;
+  P.bg = window.requestIdleCallback ? requestIdleCallback(bgRun, { timeout: 300 }) : setTimeout(bgRun, 40);
+}
+function bgStop() {
+  if (!P.bg) return;
+  if (window.cancelIdleCallback) cancelIdleCallback(P.bg); else clearTimeout(P.bg);
+  P.bg = 0;
+}
+function bgRun(dl) {
+  P.bg = 0;
+  if (!P.open) return;
+  const t0 = performance.now();
+  const more = () => !P.playing && (dl && dl.timeRemaining ? dl.timeRemaining() > 3 : performance.now() - t0 < 10);
+  do {
+    const k = nextUnmeasured(); if (k < 0) return;
+    const c = P.chunks[k], had = !!c.el;
+    measureChunk(k);
+    if (!had) unmount(c);
+  } while (more());
+  bgSchedule();
+}
+
 function updateMask() {
   if (!S.focusFade) { clipEl.classList.remove('fade'); return; }
   const a = (1 - S.fadeStrength / 100 * 0.85).toFixed(2), b = ((+a + 1) / 2).toFixed(2), g = P.guideY, L = P.lineH;
   clipEl.style.setProperty('--p-mask', `linear-gradient(to bottom,rgba(0,0,0,${a}) 0px,rgba(0,0,0,${a}) ${Math.max(0, g - L * 0.9).toFixed(0)}px,#000 ${Math.max(1, g - L * 0.05).toFixed(0)}px,#000 ${(g + L * 3.2).toFixed(0)}px,rgba(0,0,0,${b}) 100%)`);
   clipEl.classList.add('fade');
 }
-function apply() {
-  textEl.style.transform = `translate3d(0,${(P.guideY - P.pos).toFixed(2)}px,0)`;
-  P.dirty = false;
-}
-function wordAt(pos) {
-  const t = P.tops; let lo = 0, hi = t.length - 1, ans = 0;
-  while (lo <= hi) { const m = (lo + hi) >> 1; if (t[m] <= pos + 1) { ans = m; lo = m + 1; } else hi = m - 1; }
-  return ans;
-}
 function relayout() {
   if (!P.open) return;
-  const n = P.words.length;
-  let ai = 0, frac = 0;
   const atStart = P.pos <= 0.5;
-  if (n && P.tops.length === n) { ai = wordAt(P.pos); frac = clamp((P.pos - P.tops[ai]) / P.lineH, -1, 1); }
-  applyStyle(); measure();
-  if (n && !atStart) P.pos = clamp(P.tops[ai] + frac * P.lineH, 0, P.endPos);
-  else if (atStart) P.pos = 0;
-  apply(); updateUi();
+  let ai = 0, frac = 0;
+  if (P.n && !atStart) { ai = wordAt(P.pos); const t = topOfWord(ai); frac = clamp((P.pos - t) / P.lineH, -1, 1); }
+  const dragOff = P.drag ? P.drag.pos0 - P.pos : 0;
+  P.tween = null; P.followTarget = null; P.inertia = 0;
+  applyStyle(); metrics();
+  P.pos = atStart || !P.n ? 0 : topOfWord(ai) + frac * P.lineH;
+  syncWindow();
+  P.pos = clamp(P.pos, 0, P.endPos); P.pxw = P.pxwT;
+  if (P.drag) P.drag.pos0 = P.pos + dragOff;
+  place(); P.dirty = false; updateUi(); bgSchedule();
 }
 
 function openPrompter(s, startWord = null) {
   if (P.open) return;
   P.s = s; P.open = true;
-  Object.assign(P, { playing: false, counting: false, ended: false, elapsed: 0, inertia: 0, tween: null, followTarget: null, drag: null, ramp: 0 });
-  const { html, norms } = buildText(s.text);
-  textEl.innerHTML = html;
-  P.words = $$('.w', textEl); P.norms = norms;
+  Object.assign(P, { playing: false, counting: false, ended: false, elapsed: 0, inertia: 0, tween: null, followTarget: null, drag: null, ramp: 0, pos: 0, base: 0 });
+  const { chunks, norms } = buildText(s.text);
+  textEl.innerHTML = ''; P.mounted.clear();
+  P.chunks = chunks; P.norms = norms; P.n = norms.length;
   $('#hud-title').textContent = s.title || 'Untitled';
   $('#end-card').hidden = true; $('#countdown').hidden = true;
   openView('prompter', closePrompter);
-  applyStyle(); measure();
+  applyStyle(); metrics();
   let w = startWord;
-  if (w == null && S.resume && s.lastWord > 3 && s.lastWord < P.words.length - 3) {
+  if (w == null && S.resume && s.lastWord > 3 && s.lastWord < P.n - 3) {
     w = s.lastWord;
-    toast(`Picked up where you stopped (${Math.round(w / P.words.length * 100)}%)`, { action: 'Start over', onAction: () => seek(0) });
+    toast(`Picked up where you stopped (${Math.round(w / P.n * 100)}%)`, { action: 'Start over', onAction: () => seek(0) });
   }
-  P.pos = w && P.words.length ? Math.max(0, P.tops[clamp(w, 0, P.words.length - 1)]) : 0;
-  apply(); syncSpeedUi(); setPlayIcon(); showHud(); updateUi();
+  P.pos = w && P.n ? Math.max(0, topOfWord(w)) : 0;
+  syncWindow(); P.pxw = P.pxwT;
+  place(); P.dirty = false; syncSpeedUi(); setPlayIcon(); showHud(); updateUi();
   if (S.autoFullscreen) enterFullscreen(); else lockOrientation();
   keepAwake(true);
   if (S.camMode !== 'off') startCamera().catch(camErr);
   if (S.voiceMode === 'level') startLevel();
   P.lastT = 0; cancelAnimationFrame(P.raf); P.raf = requestAnimationFrame(tick);
+  bgSchedule();
   document.fonts?.ready?.then(() => { if (P.open) relayout(); });
 }
 function closePrompter() {
   cancelCountdown();
   if (P.playing) { P.playing = false; }
   savePos();
-  P.open = false; cancelAnimationFrame(P.raf);
+  P.open = false; cancelAnimationFrame(P.raf); bgStop();
   stopFollow();
   const finish = () => { Mic.levelOn = false; micStop(); stopCamera(); };
   if (Rec.mr) stopRecording().then(t => { finish(); if (t) toast(`Take ${t.n} saved in Recordings`, { action: 'Open', onAction: openTakes }); renderTakesBadge(); });
@@ -536,11 +742,11 @@ function closePrompter() {
   keepAwake(false); exitFullscreen();
   try { screen.orientation?.unlock?.(); } catch { /* not supported */ }
   $('#speedpill').hidden = true; pv.classList.remove('hud-on');
-  textEl.innerHTML = ''; P.words = []; P.norms = [];
+  textEl.innerHTML = ''; P.mounted.clear(); P.chunks = []; P.norms = []; P.n = 0;
   renderLibrary();
 }
 function savePos(reset = false) {
-  const s = P.s; if (!s || !P.words.length) return;
+  const s = P.s; if (!s || !P.n) return;
   const w = reset ? 0 : wordAt(P.pos);
   if (s.lastWord !== w) { s.lastWord = w; DB.put('scripts', s).catch(() => {}); }
 }
@@ -563,13 +769,15 @@ function tick(t) {
       }
     } else {
       P.ramp = S.rampUp ? Math.min(1, P.ramp + dt / 1.1) : 1;
+      P.pxw += (P.pxwT - P.pxw) * Math.min(1, dt * 2);
       const want = (S.voiceMode === 'level' && Mic.levelOn) ? (Mic.speaking ? 1 : 0) : 1;
       P.gate += (want - P.gate) * Math.min(1, dt * (want > P.gate ? 7 : 3));
       const v = S.wpm / 60 * P.pxw * smooth(P.ramp) * P.gate;
       if (v > 0.05) {
         const prev = P.pos;
         P.pos += v * dt; P.dirty = true;
-        if (S.pauseAtCues) for (const c of P.cueTops) if (prev < c && P.pos >= c) { P.pos = c; pause(); flash('Paused at cue — tap to go on'); break; }
+        const c = S.pauseAtCues ? cueBetween(prev, P.pos) : null;
+        if (c != null) { P.pos = c; pause(); flash('Paused at cue — tap to go on'); }
       }
     }
     if (P.playing) P.elapsed += dt;
@@ -584,14 +792,14 @@ function tick(t) {
 }
 function updateUi() {
   if (!P.open) return;
-  const n = P.words.length, wi = n ? wordAt(P.pos) : 0;
+  const n = P.n, wi = n ? wordAt(P.pos) : 0;
   const frac = P.endPos > 0 ? clamp(P.pos / P.endPos, 0, 1) : 0;
   $('#pbar i').style.width = (frac * 100).toFixed(2) + '%';
-  if (!P.scrubbing) { scrub.value = Math.round(frac * 1000); setPct(scrub); }
+  if (!P.scrubbing) { scrub.value = Math.round(frac * +scrub.max); setPct(scrub); }
   $('#t-elapsed').textContent = fmtTime(P.elapsed);
   $('#t-left').textContent = '−' + fmtTime(n ? (n - wi) / S.wpm * 60 : 0);
   const voice = S.voiceMode === 'level' ? 'voice: talk to scroll' : S.voiceMode === 'follow' ? 'voice: following' : '';
-  $('#hud-sub').textContent = [`${Math.round(frac * 100)}%`, `${n} words`, Cam.stream && Cam.info ? `cam ${Cam.info}` : '', voice].filter(Boolean).join(' · ');
+  $('#hud-sub').textContent = [`${Math.round(frac * 100)}%`, `${n.toLocaleString()} words`, Cam.stream && Cam.info ? `cam ${Cam.info}` : '', voice].filter(Boolean).join(' · ');
   if (Rec.mr) $('#rec-dot span').textContent = fmtTime((performance.now() - Rec.t0) / 1000);
 }
 
@@ -648,12 +856,17 @@ function seek(pos, animate = false) {
   P.ramp = 0;
 }
 function jumpPara(dir) {
-  const t = P.paraTops; if (!t.length) return;
-  const cur = P.tween ? P.tween.to : P.pos, eps = P.lineH * 0.35;
-  let target;
-  if (dir < 0) { let i = -1; for (let k = 0; k < t.length; k++) if (t[k] < cur - eps) i = k; target = i >= 0 ? t[i] : 0; }
-  else { const i = t.findIndex(x => x > cur + eps); target = i >= 0 ? t[i] : P.endPos; }
-  seek(target, true);
+  const C = P.chunks; if (!C.length) return;
+  const from = P.tween ? P.tween.to : P.pos, eps = P.lineH * 0.35;
+  const k0 = chunkAt(from), off = from - C[k0].top, cur = () => C[k0].top + off;
+  let target = null;
+  for (let k = k0; target == null && k >= 0 && k < C.length; k += dir) {
+    measureChunk(k);   // may move every top; cur() follows
+    const c = C[k], x = cur();
+    if (dir < 0) { for (let j = c.bt.length - 1; j >= 0; j--) if (c.top + c.bt[j] < x - eps) { target = c.top + c.bt[j]; break; } }
+    else for (const y of c.bt) if (c.top + y > x + eps) { target = c.top + y; break; }
+  }
+  seek(target ?? (dir < 0 ? 0 : P.endPos), true);
 }
 function setWpm(v) { S.wpm = clamp(Math.round(v / 5) * 5, 30, 400); saveSettings(); syncSpeedUi(); }
 function syncSpeedUi() { $('#wpm').textContent = S.wpm; $('#pill-wpm').textContent = S.wpm; speedIn.value = S.wpm; setPct(speedIn); }
@@ -693,7 +906,7 @@ function act(a, fromKey = false) {
     case 'up': seek(P.pos - P.lineH, true); break;
     case 'down': seek(P.pos + P.lineH, true); break;
     case 'home': seek(0, true); break;
-    case 'end': seek(P.endPos - P.lineH, true); break;
+    case 'end': measureChunk(P.chunks.length - 1); seek(P.endPos - P.lineH, true); break;
     case 'mirror': S.mirrorX = !S.mirrorX; saveSettings(); applyStyle(); flash(S.mirrorX ? 'Mirrored for a glass rig' : 'Normal (not mirrored)'); break;
     case 'camera': cycleCamera(); break;
     case 'voice': cycleVoice(); break;
@@ -787,7 +1000,7 @@ function wireActs(root) {
 }
 wireActs($('#hud')); wireActs($('#speedpill'));
 $('#end-restart').onclick = () => { seek(0); play(); };
-scrub.addEventListener('input', () => { P.scrubbing = true; P.tween = null; P.inertia = 0; P.pos = scrub.value / 1000 * P.endPos; P.dirty = true; setPct(scrub); showHud(); if (P.ended && P.pos < P.endPos - 1) { P.ended = false; $('#end-card').hidden = true; } });
+scrub.addEventListener('input', () => { P.scrubbing = true; P.tween = null; P.inertia = 0; P.pos = scrub.value / +scrub.max * P.endPos; P.dirty = true; setPct(scrub); showHud(); if (P.ended && P.pos < P.endPos - 1) { P.ended = false; $('#end-card').hidden = true; } });
 scrub.addEventListener('change', () => { P.scrubbing = false; savePos(); if (Follow.on) Follow.cursor = wordAt(P.pos); });
 speedIn.addEventListener('input', () => { setWpm(+speedIn.value); showHud(); });
 
@@ -958,9 +1171,9 @@ function followHeard(text) {
   }
   if (best >= 0 && bestScore >= 1.5) {
     Follow.cursor = best;
-    if (P.playing) P.followTarget = P.tops[best];
-    const el = P.words[best];
-    if (el !== Follow.hit) { Follow.hit?.classList.remove('hit'); el.classList.add('hit'); Follow.hit = el; }
+    if (P.playing) P.followTarget = topOfWord(best);
+    const el = wordEl(best);
+    if (el !== Follow.hit) { Follow.hit?.classList.remove('hit'); el?.classList.add('hit'); Follow.hit = el; }
   }
 }
 function setVoice(m) {
@@ -1176,17 +1389,34 @@ function openImport() {
     </div><p class="about">On Android, once the app is installed, you can also tap <b>Share</b> in Google Docs, Drive, Files or WhatsApp and pick <b>Prompter</b>.</p>`;
     b.onclick = async e => {
       const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
-      if (k === 'file' || k === 'backup') { $('#file-in').click(); closeSheet(); return; }
+      if (k === 'file' || k === 'backup') { fileToEditor = false; $('#file-in').click(); closeSheet(); return; }
+      if (k === 'paste') { const clip = readClip(); clip.catch(() => {}); await closeSheet(); pasteNew(clip); return; }
       await closeSheet();
-      if (k === 'paste') pasteNew();
       if (k === 'sample') addSample(true);
     };
   }, { compact: true });
 }
+let fileToEditor = false;
 $('#file-in').addEventListener('change', async e => {
   const files = [...e.target.files]; e.target.value = '';
-  if (files.length) await importFiles(files);
+  const toEd = fileToEditor && edScript && curView === 'editor'; fileToEditor = false;
+  if (!files.length) return;
+  if (toEd) await fileIntoEditor(files[0]); else await importFiles(files);
 });
+/* a file picked from the editor goes into the open script, at the cursor, whatever its length */
+async function fileIntoEditor(f) {
+  const name = f.name || 'file';
+  try {
+    let t;
+    if (/\.docx$/i.test(name) || (f.type || '').includes('wordprocessingml')) t = Docx.toText(await Docx.parse(await f.arrayBuffer()));
+    else if (/\.(txt|md|text)$/i.test(name) || /^text\//.test(f.type || '')) t = cleanText(await f.text());
+    else { toast(`${name}: pick a .docx or .txt file`, { bad: true }); return; }
+    if (!t) { toast(`${name} is empty`, { bad: true }); return; }
+    insertText(t);
+    if (!edTitle.value.trim()) edTitle.value = name.replace(/\.[^.]+$/, '');
+    edSave();
+  } catch (err) { console.error(err); toast(`${name}: ${err.message || 'could not be read'}`, { bad: true, ms: 6000 }); }
+}
 async function importFiles(files) {
   for (const f of files) {
     const name = f.name || 'Imported', base = name.replace(/\.[^.]+$/, '');
@@ -1232,13 +1462,61 @@ function askSplit(name, paras, sp) {
     });
   });
 }
-async function pasteNew() {
-  let t = '';
-  try { t = await navigator.clipboard.readText(); } catch { /* permission or unsupported */ }
-  t = cleanText(t);
-  if (!t) { const s = newScript(); scripts.push(s); openEditor(s, true); toast('Long-press in the text box and tap Paste'); return; }
+/* PASTE. readClip() must be called straight from the tap: Android then asks once for clipboard access,
+   iPhone shows its own small Paste bubble. When the button cannot read the clipboard, the user is told
+   why and how to paste by hand - never left looking at an empty page. */
+function readClip() {
+  if (!navigator.clipboard?.readText) return Promise.reject(Object.assign(new Error('no clipboard API'), { name: 'NotSupportedError' }));
+  try { return navigator.clipboard.readText(); } catch (e) { return Promise.reject(e); }
+}
+const clipWhy = e => e?.name === 'NotAllowedError' || e?.name === 'SecurityError' ? 'blocked' : 'unsupported';
+async function pasteNew(clip) {
+  let t = '', why = 'empty';
+  try { t = cleanText(await clip); } catch (e) { why = clipWhy(e); }
+  if (!t) { openEditor(newScript()); pasteHelp(why); return; }
   const [s] = await addScripts([{ title: firstLine(t), text: t }], false);
   openEditor(s);
+}
+async function edPaste() {
+  const clip = readClip();
+  let t;
+  try { t = await clip; } catch (e) { pasteHelp(clipWhy(e)); return; }
+  t = (t || '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+  if (!t.trim()) { pasteHelp('empty'); return; }
+  insertText(t);
+}
+/* put text at the cursor (or after the script), without opening the keyboard */
+function insertText(t) {
+  const v = edText.value, len = v.length;
+  let a = edText.selectionStart ?? len, b = edText.selectionEnd ?? a;
+  if (a === len && b === len && v.trim() && !/\n\s*$/.test(v)) t = '\n\n' + t;
+  edText.setRangeText(t, a, b, 'end');
+  edText.dispatchEvent(new Event('input'));
+  edStats();
+  toast(`Pasted ${wordsIn(t).toLocaleString()} words`);
+}
+function pasteHelp(why) {
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const title = { empty: 'Nothing to paste', blocked: 'Paste was not allowed', unsupported: 'Paste by hand' }[why];
+  const first = {
+    empty: 'The phone handed Prompter an empty clipboard. Copy the script again, then tap <b>Paste</b>.',
+    blocked: ios
+      ? 'After you tap <b>Paste</b>, iPhone shows a small <b>Paste</b> bubble — tap that bubble to let Prompter read what you copied.'
+      : 'Chrome asks once whether Prompter may see what you copied. If it was blocked: Chrome <b>⋮ → Settings → Site settings → Clipboard</b> → allow this site. Or paste by hand:',
+    unsupported: 'This browser does not let a button read the clipboard.',
+  }[why];
+  openSheet(title, b => {
+    b.innerHTML = `<p class="para">${first}</p>
+      <p class="para"><b>By hand:</b> press and hold inside the text box, then tap <b>Paste</b>.</p>
+      <p class="para"><b>Very long scripts</b> (tens of thousands of words) are often too big for the phone's clipboard, so nothing gets copied at all. Use <b>Import a file</b> instead — a Word or .txt file of any length.</p>
+      <div class="cols" style="margin-top:14px"><button class="btn primary" data-k="hand">Paste by hand</button><button class="btn" data-k="file">Import a file</button></div>`;
+    b.onclick = async e => {
+      const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return;
+      if (k === 'file') { fileToEditor = true; $('#file-in').click(); closeSheet(); return; }
+      await closeSheet();
+      edText.focus();
+    };
+  }, { compact: true });
 }
 function exportBackup() {
   const data = {
@@ -1450,7 +1728,7 @@ function onSetting(k) {
   applyStyle();
   if (P.open) {
     if (LAYOUT_KEYS.has(k) || k === 'all') relayout();
-    else if (k === 'guidePos' || k === 'focusFade' || k === 'fadeStrength') { measure(); apply(); }
+    else if (k === 'guidePos' || k === 'focusFade' || k === 'fadeStrength') { screenMetrics(); apply(); }
     if (k === 'wpm' || k === 'all') syncSpeedUi();
     if ((k === 'camFacing' || k === 'camRes') && Cam.stream && !Rec.mr) startCamera().catch(camErr);
     if (k === 'camMode' || k === 'all') {
@@ -1540,7 +1818,8 @@ $('#script-list').addEventListener('click', e => {
 });
 $('#ed-back').onclick = () => back();
 $('#ed-more').onclick = editorMenu;
-edText.addEventListener('input', () => { edSave(); edStats(); });
+edText.addEventListener('input', () => { edSave(); if (edBig()) edStatsLater(); else edStats(); });
+$('#ed-paste').onclick = edPaste;
 edTitle.addEventListener('input', edSave);
 edTitle.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); edText.focus(); } });
 $('#ed-play').onclick = () => { flushEditor(); if (!edText.value.trim()) { toast('Write or paste something first'); return; } edText.blur(); openPrompter(edScript); };
